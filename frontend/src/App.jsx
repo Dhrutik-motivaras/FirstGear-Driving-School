@@ -1,9 +1,22 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
+// Auth Pages
 import Login from "./pages/auth/Login";
 import LearnerRegistration from "./pages/auth/LearnerRegistration";
 import ForgotPassword from "./pages/auth/ForgotPassword";
+
+// Course Pages
 import CourseList from "./pages/courses/CourseList";
+
+// Layout & Route Guards
+import ProtectedRoute from "./components/layout/ProtectedRoute";
+import DashboardLayout from "./components/layout/DashboardLayout";
+
+// Dashboard Pages
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import UsersManagement from "./pages/admin/UsersManagement";
+// import InstructorDashboard from "./pages/instructor/InstructorDashboard";
+// import LearnerDashboard from "./pages/learner/LearnerDashboard";
 
 function App() {
   return (
@@ -12,13 +25,48 @@ function App() {
         {/* Default route */}
         <Route path="/" element={<Navigate to="/courses" replace />} />
 
-        {/* Authentication */}
+        {/* Public Authentication Routes */}
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<LearnerRegistration />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
 
-        {/* Course Management */}
+        {/* Public Course Browsing */}
         <Route path="/courses" element={<CourseList />} />
+
+        {/* Admin / Staff Routes */}
+        <Route element={<ProtectedRoute allowedRoles={["admin", "staff"]} />}>
+          <Route element={<DashboardLayout title="Admin Portal" />}>
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/courses" element={<CourseList />} />
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/users" element={<UsersManagement />} />
+            {/* Drop future admin pages here as you add them to navConfig.js */}
+          </Route>
+        </Route>
+
+        {/* Instructor Routes */}
+        <Route element={<ProtectedRoute allowedRoles={["instructor"]} />}>
+          <Route element={<DashboardLayout title="Instructor Portal" />}>
+            <Route
+              path="/instructor/dashboard"
+              element={<div>Instructor Dashboard</div>}
+            />
+          </Route>
+        </Route>
+
+        {/* Learner Routes */}
+        <Route element={<ProtectedRoute allowedRoles={["learner"]} />}>
+          <Route element={<DashboardLayout title="Learner Portal" />}>
+            <Route
+              path="/learner/dashboard"
+              element={<div>Learner Dashboard</div>}
+            />
+            <Route path="/learner/courses" element={<CourseList />} />
+          </Route>
+        </Route>
+
+        {/* Fallback */}
+        <Route path="*" element={<Navigate to="/courses" replace />} />
       </Routes>
     </BrowserRouter>
   );

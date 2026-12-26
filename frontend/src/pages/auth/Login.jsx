@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Eye,
   EyeOff,
@@ -20,6 +20,8 @@ function Login() {
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const navigate = useNavigate();
+
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -50,6 +52,8 @@ function Login() {
       localStorage.setItem("token", token);
       localStorage.setItem("user", JSON.stringify(user));
 
+      navigate(getDashboardPath(user.role), { replace: true });
+
       setMessage(res.message || `Welcome back, ${user.full_name}!`);
       // TODO: redirect based on user.role (Admin / Staff / Instructor / Learner)
     } catch (err) {
@@ -62,7 +66,31 @@ function Login() {
     } finally {
       setLoading(false);
     }
+    useEffect(() => {
+      const token = localStorage.getItem("token");
+      const storedUser = localStorage.getItem("user");
+      if (token && storedUser) {
+        const user = JSON.parse(storedUser);
+        navigate(getDashboardPath(user.role), { replace: true });
+      }
+    }, [navigate]);
   };
+
+
+
+    const getDashboardPath = (role) => {
+    const normalizedRole = role?.toLowerCase();
+    if (normalizedRole === "admin" || normalizedRole === "staff") {
+      return "/admin/dashboard";
+    }
+    if (normalizedRole === "instructor") {
+      return "/instructor/dashboard";
+    }
+    return "/learner/dashboard";
+  };
+
+
+
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-8 flex items-center justify-center">
