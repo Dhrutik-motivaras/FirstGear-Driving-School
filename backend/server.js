@@ -7,6 +7,7 @@ import authRoutes from './src/modules/auth/auth.routes.js';
 import userRoutes from './src/modules/users/users.routes.js';
 import courseRoutes from './src/modules/courses/courses.routes.js';
 import { errorHandler } from './src/middlewares/error.middleware.js';
+import vehicleRoutes from './src/modules/vehicles/vehicles.routes.js';
 import { sendError } from './src/utils/response.js';
 
 const app = express();
@@ -28,6 +29,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/courses', courseRoutes);
+app.use('/api/vehicles', vehicleRoutes);
 
 // 404 handler
 app.use((req, res) => {

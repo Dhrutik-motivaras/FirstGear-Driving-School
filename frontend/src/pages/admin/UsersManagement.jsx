@@ -26,6 +26,7 @@ const UsersManagement = () => {
   const [users, setUsers] = useState([]);
   const [roleFilter, setRoleFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -57,10 +58,9 @@ const UsersManagement = () => {
     fetchUsers();
   }, [roleFilter]);
 
-  // Client-side search so it works smoothly even without extra backend params
   const filteredUsers = users.filter((u) => {
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
+    if (!appliedSearch) return true;
+    const q = appliedSearch.toLowerCase();
     return (
       u.full_name?.toLowerCase().includes(q) ||
       u.email?.toLowerCase().includes(q) ||
@@ -155,6 +155,11 @@ const UsersManagement = () => {
     }
   };
 
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    setAppliedSearch(search.trim());
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Actions */}
@@ -186,14 +191,20 @@ const UsersManagement = () => {
       {/* Filters */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by name, phone, or email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
+          <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by name, phone, or email (press Enter)..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                // Optional: reset results immediately if the user clears the box
+                if (e.target.value === "") setAppliedSearch("");
+              }}
+              className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            />
+          </form>
         </div>
 
         <div className="flex flex-wrap gap-2">
