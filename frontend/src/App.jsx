@@ -15,6 +15,7 @@ import DashboardLayout from "./components/layout/DashboardLayout";
 // Dashboard Pages
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import UsersManagement from "./pages/admin/UsersManagement";
+import VehiclesManagement from "./pages/admin/VehiclesManagement";
 // import InstructorDashboard from "./pages/instructor/InstructorDashboard";
 // import LearnerDashboard from "./pages/learner/LearnerDashboard";
 
@@ -45,7 +46,7 @@ function App() {
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route path="/admin/users" element={<UsersManagement />} />
             <Route path="/admin/courses" element={<CoursesManagement />} />
-
+            <Route path="/admin/vehicles" element={<VehiclesManagement />} />
             {/* Drop future admin pages here as you add them to navConfig.js */}
           </Route>
         </Route>
@@ -57,6 +58,7 @@ function App() {
               path="/instructor/dashboard"
               element={<div>Instructor Dashboard</div>}
             />
+            <Route path="/instructor/vehicle" element={<VehiclesManagement />} />
           </Route>
         </Route>
 
