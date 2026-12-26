@@ -1,6 +1,7 @@
 import { query } from '../../config/db.js';
 import { hashPassword } from '../../utils/hash.js';
 import { sendSuccess, sendError } from '../../utils/response.js';
+import { normalizeIndianPhone } from '../../utils/otp.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_ROLES = ['Admin', 'Staff', 'Instructor', 'Learner'];
@@ -137,6 +138,95 @@ export const updateUserStatus = async (req, res, next) => {
       user: result.rows[0],
     });
   } catch (err) {
+    next(err);
+  }
+};
+
+
+
+export const getDashboardStats = async (req, res, next) => {
+  try {
+    const role = req.user.role;
+
+    if (role === 'Admin' || role === 'Staff') {
+      const result = await query(`
+        SELECT
+          COUNT(*) FILTER (WHERE role = 'Learner') AS total_learners,
+          COUNT(*) FILTER (WHERE role = 'Instructor') AS total_instructors,
+          COUNT(*) FILTER (WHERE role = 'Staff') AS total_staff,
+          COUNT(*) FILTER (WHERE is_active = TRUE) AS active_users
+        FROM users
+      `);
+
+      return sendSuccess(res, 200, 'Dashboard stats fetched successfully.', {
+        role,
+        stats: result.rows[0],
+      });
+    }
+
+    if (role === 'Instructor') {
+      return sendSuccess(res, 200, 'Instructor dashboard stats fetched.', {
+        role,
+        stats: { assigned_learners: 0, todays_lessons: 0 },
+      });
+    }
+
+    return sendSuccess(res, 200, 'Learner dashboard stats fetched.', {
+      role,
+      stats: { active_courses: 0, upcoming_lessons: 0 },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateUser = async (req, res, next) => {
+  try {
+    const userId = Number(req.params.id);
+    const isAdmin = req.user.role === 'Admin';
+    const isSelf = req.user.id === userId;
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return sendError(res, 400, 'Invalid user ID.');
+    }
+    if (!isAdmin && !isSelf) {
+      return sendError(res, 403, 'You can only update your own profile.');
+    }
+
+    const { full_name, email, phone, date_of_birth } = req.body;
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    const normalizedPhone = phone ? normalizeIndianPhone(phone) : null;
+
+    if (email && !EMAIL_REGEX.test(normalizedEmail)) {
+      return sendError(res, 400, 'Please enter a valid email address.');
+    }
+    if (phone && !normalizedPhone) {
+      return sendError(res, 400, 'Please enter a valid 10-digit Indian mobile number.');
+    }
+
+    const result = await query(
+      `UPDATE users
+       SET full_name = COALESCE($1, full_name),
+           email = COALESCE($2, email),
+           phone = COALESCE($3, phone),
+           date_of_birth = COALESCE($4, date_of_birth),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $5
+       RETURNING id, full_name, email, phone, date_of_birth, role, is_active, is_verified`,
+      [full_name?.trim() || null, normalizedEmail, normalizedPhone, date_of_birth || null, userId]
+    );
+
+    if (result.rows.length === 0) {
+      return sendError(res, 404, 'User not found.');
+    }
+
+    return sendSuccess(res, 200, 'User updated successfully.', {
+      user: result.rows[0],
+    });
+  } catch (err) {
+    if (err.code === '23505') {
+      return sendError(res, 409, 'Email or mobile number is already in use by another account.');
+    }
     next(err);
   }
 };

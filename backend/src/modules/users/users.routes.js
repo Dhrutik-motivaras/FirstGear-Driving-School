@@ -4,6 +4,8 @@ import {
   createWalkInLearner,
   listUsers,
   updateUserStatus,
+  getDashboardStats,
+  updateUser,
 } from './users.controller.js';
 import { protect, authorizeRoles } from '../../middlewares/auth.middleware.js';
 
@@ -16,5 +18,8 @@ router.post('/staff-instructor', authorizeRoles('Admin'), createStaffOrInstructo
 router.post('/learners', authorizeRoles('Admin', 'Staff'), createWalkInLearner);
 router.get('/', authorizeRoles('Admin', 'Staff'), listUsers);
 router.patch('/:id/status', authorizeRoles('Admin'), updateUserStatus);
+
+router.get('/dashboard-stats', getDashboardStats);
+router.put('/:id', updateUser);
 
 export default router;
