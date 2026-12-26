@@ -15,6 +15,7 @@ import UsersManagement from "./pages/admin/UsersManagement";
 import VehiclesManagement from "./pages/admin/VehiclesManagement";
 import CoursesManagement from "./pages/admin/CoursesManagement";
 import EnrollmentsManagement from "./pages/admin/EnrollmentsManagement";
+import LessonsManagement from "./pages/admin/LessonsManagement";
 
 import CoursesCatalog from "./pages/learner/CoursesCatalog";
 import MyEnrollments from "./pages/learner/MyEnrollments";
@@ -43,6 +44,7 @@ function App() {
             <Route path="/admin/courses" element={<CoursesManagement />} />
             <Route path="/admin/vehicles" element={<VehiclesManagement />} />
             <Route path="/admin/enrollments" element={<EnrollmentsManagement />} />
+            <Route path="/admin/lessons" element={<LessonsManagement />} />
             {/* Drop future admin pages here as you add them to navConfig.js */}
           </Route>
         </Route>
@@ -55,6 +57,7 @@ function App() {
               element={<div>Instructor Dashboard</div>}
             />
             <Route path="/instructor/vehicle" element={<VehiclesManagement />} />
+            <Route path="/instructor/lessons" element={<LessonsManagement />} />
           </Route>
         </Route>
 
@@ -64,6 +67,7 @@ function App() {
             <Route path="/learner/dashboard" element={<div>Learner Dashboard</div>} />
             <Route path="/learner/courses" element={<CoursesCatalog />} />
             <Route path="/learner/enrollments" element={<MyEnrollments />} />
+            <Route path="/learner/lessons" element={<LessonsManagement />} />
           </Route>
         </Route>
 
