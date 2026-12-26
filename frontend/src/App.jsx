@@ -5,9 +5,6 @@ import Login from "./pages/auth/Login";
 import LearnerRegistration from "./pages/auth/LearnerRegistration";
 import ForgotPassword from "./pages/auth/ForgotPassword";
 
-// Course Pages
-import CourseList from "./pages/courses/CourseList";
-
 // Layout & Route Guards
 import ProtectedRoute from "./components/layout/ProtectedRoute";
 import DashboardLayout from "./components/layout/DashboardLayout";
@@ -16,13 +13,11 @@ import DashboardLayout from "./components/layout/DashboardLayout";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import UsersManagement from "./pages/admin/UsersManagement";
 import VehiclesManagement from "./pages/admin/VehiclesManagement";
-// import InstructorDashboard from "./pages/instructor/InstructorDashboard";
-// import LearnerDashboard from "./pages/learner/LearnerDashboard";
-
 import CoursesManagement from "./pages/admin/CoursesManagement";
+import EnrollmentsManagement from "./pages/admin/EnrollmentsManagement";
+
 import CoursesCatalog from "./pages/learner/CoursesCatalog";
-
-
+import MyEnrollments from "./pages/learner/MyEnrollments";
 
 function App() {
   return (
@@ -47,6 +42,7 @@ function App() {
             <Route path="/admin/users" element={<UsersManagement />} />
             <Route path="/admin/courses" element={<CoursesManagement />} />
             <Route path="/admin/vehicles" element={<VehiclesManagement />} />
+            <Route path="/admin/enrollments" element={<EnrollmentsManagement />} />
             {/* Drop future admin pages here as you add them to navConfig.js */}
           </Route>
         </Route>
@@ -65,12 +61,9 @@ function App() {
         {/* Learner Routes */}
         <Route element={<ProtectedRoute allowedRoles={["learner"]} />}>
           <Route element={<DashboardLayout title="Learner Portal" />}>
-            <Route
-              path="/learner/dashboard"
-              element={<div>Learner Dashboard</div>}
-            />
+            <Route path="/learner/dashboard" element={<div>Learner Dashboard</div>} />
             <Route path="/learner/courses" element={<CoursesCatalog />} />
-
+            <Route path="/learner/enrollments" element={<MyEnrollments />} />
           </Route>
         </Route>
 
