@@ -4,36 +4,27 @@ import { sendSuccess, sendError } from '../../utils/response.js';
 const VALID_VEHICLE_TYPES = ['LMV_Manual', 'LMV_Automatic', 'Two_Wheeler', 'Heavy'];
 const VALID_STATUSES = ['Available', 'In_Use', 'Maintenance'];
 
-// List vehicles (with optional category, status, and search filters)
+// List vehicles (with optional type, status, and search filters)
 export const listVehicles = async (req, res, next) => {
   try {
-    const { vehicle_type, status, is_active, search } = req.query;
-    const isAdminOrStaff = ['Admin', 'Staff'].includes(req.user?.role);
-
+    const { type, status, search } = req.query;
     const conditions = [];
     const values = [];
 
-    if (!isAdminOrStaff) {
-      conditions.push('is_active = TRUE');
-    } else if (is_active !== undefined && is_active !== '') {
-      values.push(is_active === 'true');
-      conditions.push(`is_active = $${values.length}`);
-    }
-
-    if (vehicle_type && vehicle_type.trim()) {
-      values.push(vehicle_type.trim());
-      conditions.push(`vehicle_type = $${values.length}`);
+    if (type && type.trim()) {
+      values.push(type.trim());
+      conditions.push(`v.type = $${values.length}`);
     }
 
     if (status && status.trim()) {
       values.push(status.trim());
-      conditions.push(`LOWER(status::text) = LOWER($${values.length})`);
+      conditions.push(`LOWER(v.status::text) = LOWER($${values.length})`);
     }
 
     if (search && search.trim()) {
       values.push(`%${search.trim()}%`);
       conditions.push(
-        `(vehicle_number ILIKE $${values.length} OR model ILIKE $${values.length})`
+        `(v.registration_no ILIKE $${values.length} OR v.model ILIKE $${values.length})`
       );
     }
 
@@ -41,10 +32,18 @@ export const listVehicles = async (req, res, next) => {
       conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const result = await query(
-      `SELECT id, vehicle_number, model, vehicle_type, status, is_active, created_at
-       FROM vehicles
+      `SELECT v.id,
+              v.registration_no,
+              v.model,
+              v.type,
+              v.status,
+              v.assigned_instructor_id,
+              u.full_name AS assigned_instructor_name,
+              v.created_at
+       FROM vehicles v
+       LEFT JOIN users u ON u.id = v.assigned_instructor_id
        ${whereClause}
-       ORDER BY created_at DESC`,
+       ORDER BY v.created_at DESC`,
       values
     );
 
@@ -69,9 +68,17 @@ export const getVehicleById = async (req, res, next) => {
     }
 
     const result = await query(
-      `SELECT id, vehicle_number, model, vehicle_type, status, is_active, created_at
-       FROM vehicles
-       WHERE id = $1`,
+      `SELECT v.id,
+              v.registration_no,
+              v.model,
+              v.type,
+              v.status,
+              v.assigned_instructor_id,
+              u.full_name AS assigned_instructor_name,
+              v.created_at
+       FROM vehicles v
+       LEFT JOIN users u ON u.id = v.assigned_instructor_id
+       WHERE v.id = $1`,
       [vehicleId]
     );
 
@@ -90,15 +97,15 @@ export const getVehicleById = async (req, res, next) => {
 // Admin only: Add a new vehicle
 export const createVehicle = async (req, res, next) => {
   try {
-    const { vehicle_number, model, vehicle_type, status } = req.body;
+    const { registration_no, model, type, status, assigned_instructor_id } = req.body;
 
-    if (!vehicle_number || !vehicle_number.trim()) {
+    if (!registration_no || !registration_no.trim()) {
       return sendError(res, 400, 'Vehicle registration number is required.');
     }
     if (!model || !model.trim()) {
       return sendError(res, 400, 'Vehicle model/name is required.');
     }
-    if (!VALID_VEHICLE_TYPES.includes(vehicle_type)) {
+    if (!VALID_VEHICLE_TYPES.includes(type)) {
       return sendError(
         res,
         400,
@@ -115,21 +122,27 @@ export const createVehicle = async (req, res, next) => {
       );
     }
 
-    const normalizedNumber = vehicle_number.trim().toUpperCase();
+    const normalizedRegNo = registration_no.trim().toUpperCase();
 
     const existing = await query(
-      `SELECT id FROM vehicles WHERE UPPER(vehicle_number) = $1`,
-      [normalizedNumber]
+      `SELECT id FROM vehicles WHERE UPPER(registration_no) = $1`,
+      [normalizedRegNo]
     );
     if (existing.rows.length > 0) {
       return sendError(res, 409, 'A vehicle with this registration number already exists.');
     }
 
     const result = await query(
-      `INSERT INTO vehicles (vehicle_number, model, vehicle_type, status, is_active)
-       VALUES ($1, $2, $3, $4, TRUE)
-       RETURNING id, vehicle_number, model, vehicle_type, status, is_active, created_at`,
-      [normalizedNumber, model.trim(), vehicle_type, finalStatus]
+      `INSERT INTO vehicles (registration_no, model, type, status, assigned_instructor_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, registration_no, model, type, status, assigned_instructor_id, created_at`,
+      [
+        normalizedRegNo,
+        model.trim(),
+        type,
+        finalStatus,
+        assigned_instructor_id ? Number(assigned_instructor_id) : null,
+      ]
     );
 
     return sendSuccess(res, 201, 'Vehicle added successfully.', {
@@ -151,9 +164,9 @@ export const updateVehicle = async (req, res, next) => {
       return sendError(res, 400, 'Invalid vehicle ID.');
     }
 
-    const { vehicle_number, model, vehicle_type, status } = req.body;
+    const { registration_no, model, type, status, assigned_instructor_id } = req.body;
 
-    if (vehicle_type !== undefined && !VALID_VEHICLE_TYPES.includes(vehicle_type)) {
+    if (type !== undefined && !VALID_VEHICLE_TYPES.includes(type)) {
       return sendError(
         res,
         400,
@@ -168,19 +181,31 @@ export const updateVehicle = async (req, res, next) => {
       );
     }
 
-    const normalizedNumber = vehicle_number
-      ? vehicle_number.trim().toUpperCase()
+    const normalizedRegNo = registration_no
+      ? registration_no.trim().toUpperCase()
       : null;
 
     const result = await query(
       `UPDATE vehicles
-       SET vehicle_number = COALESCE($1, vehicle_number),
+       SET registration_no = COALESCE($1, registration_no),
            model = COALESCE($2, model),
-           vehicle_type = COALESCE($3, vehicle_type),
-           status = COALESCE($4, status)
-       WHERE id = $5
-       RETURNING id, vehicle_number, model, vehicle_type, status, is_active, created_at`,
-      [normalizedNumber, model?.trim() || null, vehicle_type || null, status || null, vehicleId]
+           type = COALESCE($3, type),
+           status = COALESCE($4, status),
+           assigned_instructor_id = CASE
+             WHEN $5::boolean THEN $6::int
+             ELSE assigned_instructor_id
+           END
+       WHERE id = $7
+       RETURNING id, registration_no, model, type, status, assigned_instructor_id, created_at`,
+      [
+        normalizedRegNo,
+        model?.trim() || null,
+        type || null,
+        status || null,
+        assigned_instructor_id !== undefined,
+        assigned_instructor_id ? Number(assigned_instructor_id) : null,
+        vehicleId,
+      ]
     );
 
     if (result.rows.length === 0) {
@@ -205,30 +230,25 @@ export const updateVehicle = async (req, res, next) => {
 export const updateVehicleStatus = async (req, res, next) => {
   try {
     const vehicleId = Number(req.params.id);
-    const { status, is_active } = req.body;
+    const { status } = req.body;
 
     if (!Number.isInteger(vehicleId) || vehicleId <= 0) {
       return sendError(res, 400, 'Invalid vehicle ID.');
     }
-
-    if (status !== undefined && !VALID_STATUSES.includes(status)) {
+    if (!status || !VALID_STATUSES.includes(status)) {
       return sendError(
         res,
         400,
         `Invalid status. Use one of: ${VALID_STATUSES.join(', ')}.`
       );
     }
-    if (is_active !== undefined && typeof is_active !== 'boolean') {
-      return sendError(res, 400, 'is_active must be true or false.');
-    }
 
     const result = await query(
       `UPDATE vehicles
-       SET status = COALESCE($1, status),
-           is_active = COALESCE($2, is_active)
-       WHERE id = $3
-       RETURNING id, vehicle_number, model, vehicle_type, status, is_active`,
-      [status || null, is_active !== undefined ? is_active : null, vehicleId]
+       SET status = $1
+       WHERE id = $2
+       RETURNING id, registration_no, model, type, status, assigned_instructor_id`,
+      [status, vehicleId]
     );
 
     if (result.rows.length === 0) {
