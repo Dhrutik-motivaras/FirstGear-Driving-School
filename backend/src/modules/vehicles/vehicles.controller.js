@@ -2,7 +2,7 @@ import { query } from '../../config/db.js';
 import { sendSuccess, sendError } from '../../utils/response.js';
 
 const VALID_VEHICLE_TYPES = ['LMV_Manual', 'LMV_Automatic', 'Two_Wheeler', 'Heavy'];
-const VALID_STATUSES = ['Available', 'In_Use', 'Maintenance'];
+const VALID_STATUSES = ['Available', 'In_Use', 'Maintenance', 'Retired'];
 
 // List vehicles (with optional type, status, and search filters)
 export const listVehicles = async (req, res, next) => {
