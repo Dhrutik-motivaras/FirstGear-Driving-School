@@ -18,12 +18,17 @@ import UsersManagement from "./pages/admin/UsersManagement";
 // import InstructorDashboard from "./pages/instructor/InstructorDashboard";
 // import LearnerDashboard from "./pages/learner/LearnerDashboard";
 
+import CoursesManagement from "./pages/admin/CoursesManagement";
+import CoursesCatalog from "./pages/learner/CoursesCatalog";
+
+
+
 function App() {
   return (
     <BrowserRouter>
       <Routes>
         {/* Default route */}
-        <Route path="/" element={<Navigate to="/courses" replace />} />
+        {/* <Route path="/" element={<Navigate to="/courses" replace />} /> */}
 
         {/* Public Authentication Routes */}
         <Route path="/login" element={<Login />} />
@@ -31,15 +36,16 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
 
         {/* Public Course Browsing */}
-        <Route path="/courses" element={<CourseList />} />
+        {/* <Route path="/courses" element={<CourseList />} /> */}
+        <Route path="/login" element={<Login />} />
 
         {/* Admin / Staff Routes */}
         <Route element={<ProtectedRoute allowedRoles={["admin", "staff"]} />}>
           <Route element={<DashboardLayout title="Admin Portal" />}>
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
-            <Route path="/admin/courses" element={<CourseList />} />
-            <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route path="/admin/users" element={<UsersManagement />} />
+            <Route path="/admin/courses" element={<CoursesManagement />} />
+
             {/* Drop future admin pages here as you add them to navConfig.js */}
           </Route>
         </Route>
@@ -61,12 +67,13 @@ function App() {
               path="/learner/dashboard"
               element={<div>Learner Dashboard</div>}
             />
-            <Route path="/learner/courses" element={<CourseList />} />
+            <Route path="/learner/courses" element={<CoursesCatalog />} />
+
           </Route>
         </Route>
 
         {/* Fallback */}
-        <Route path="*" element={<Navigate to="/courses" replace />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </BrowserRouter>
   );

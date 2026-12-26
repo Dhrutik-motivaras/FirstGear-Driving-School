@@ -114,12 +114,14 @@ const UsersManagement = () => {
               full_name: form.full_name,
               email: form.email,
               phone: form.phone,
+              date_of_birth: form.date_of_birth || null,
               password: form.password,
             }
           : {
               full_name: form.full_name,
               email: form.email,
               phone: form.phone,
+              date_of_birth: form.date_of_birth || null,
               password: form.password,
               role: form.role,
             };
@@ -396,21 +398,19 @@ const UsersManagement = () => {
                 />
               </div>
 
-              {editingUser && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Date of Birth
-                  </label>
-                  <input
-                    type="date"
-                    value={form.date_of_birth}
-                    onChange={(e) =>
-                      setForm({ ...form, date_of_birth: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Date of Birth
+                </label>
+                <input
+                  type="date"
+                  value={form.date_of_birth}
+                  onChange={(e) =>
+                    setForm({ ...form, date_of_birth: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
 
               {!editingUser && (
                 <div>

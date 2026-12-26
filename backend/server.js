@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import authRoutes from './src/modules/auth/auth.routes.js';
 import userRoutes from './src/modules/users/users.routes.js';
-import courseRoutes from './modules/courses/courses.routes.js';
+import courseRoutes from './src/modules/courses/courses.routes.js';
 import { errorHandler } from './src/middlewares/error.middleware.js';
 import { sendError } from './src/utils/response.js';
 
