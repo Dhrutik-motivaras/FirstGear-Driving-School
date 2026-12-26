@@ -8,6 +8,7 @@ import userRoutes from './src/modules/users/users.routes.js';
 import courseRoutes from './src/modules/courses/courses.routes.js';
 import vehicleRoutes from './src/modules/vehicles/vehicles.routes.js';
 import enrollmentRoutes from './src/modules/enrollments/enrollments.routes.js';
+import lessonRoutes from './src/modules/lessons/lessons.routes.js';
 
 import { errorHandler } from './src/middlewares/error.middleware.js';
 import { sendError } from './src/utils/response.js';
@@ -33,6 +34,8 @@ app.use('/api/users', userRoutes);
 app.use('/api/courses', courseRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/enrollments', enrollmentRoutes);
+app.use('/api/lessons', lessonRoutes);
+
 
 // 404 handler
 app.use((req, res) => {
