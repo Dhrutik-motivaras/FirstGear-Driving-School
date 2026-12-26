@@ -1,12 +1,12 @@
+import dotenv from 'dotenv';
+dotenv.config();
+
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import authRoutes from './src/modules/auth/auth.routes.js';
 import userRoutes from './src/modules/users/users.routes.js';
 import { errorHandler } from './src/middlewares/error.middleware.js';
 import { sendError } from './src/utils/response.js';
-
-dotenv.config();
 
 const app = express();
 

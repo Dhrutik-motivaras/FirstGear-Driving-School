@@ -1,33 +1,34 @@
-
 import { useState } from "react";
 import {
   Eye,
   EyeOff,
   LockKeyhole,
-  Mail,
+  Phone,
   CarFront,
   ShieldCheck,
   GraduationCap,
 } from "lucide-react";
+import { loginUser } from "../../api/authApi";
 
 function Login() {
-  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
 
-  const handleSubmit = (e) => {
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     const newErrors = {};
-
-    if (!email.trim()) {
-      newErrors.email = "Email address is required";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      newErrors.email = "Please enter a valid email address";
+    if (!phone.trim()) {
+      newErrors.phone = "Mobile number is required";
+    } else if (!/^[6-9]\d{9}$/.test(phone.trim())) {
+      newErrors.phone = "Please enter a valid 10-digit Indian mobile number";
     }
-
     if (!password) {
       newErrors.password = "Password is required";
     } else if (password.length < 6) {
@@ -36,11 +37,29 @@ function Login() {
 
     setErrors(newErrors);
     setMessage("");
+    setErrorMsg("");
 
-    if (Object.keys(newErrors).length === 0) {
-      setMessage(
-        "Validation successful! Backend authentication will be connected next."
-      );
+    if (Object.keys(newErrors).length > 0) return;
+
+    try {
+      setLoading(true);
+      const res = await loginUser(phone.trim(), password);
+
+      const { token, user } = res.data;
+      localStorage.setItem("token", token);
+      localStorage.setItem("user", JSON.stringify(user));
+
+      setMessage(res.message || `Welcome back, ${user.full_name}!`);
+      // TODO: redirect based on user.role (Admin / Staff / Instructor / Learner)
+    } catch (err) {
+      if (err.status === 403 && err.data?.requires_verification) {
+        setErrorMsg("Please verify your mobile number using the OTP first.");
+        // TODO: route to OTP screen with err.data.phone
+      } else {
+        setErrorMsg(err.message);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -154,41 +173,49 @@ function Login() {
 
               <form onSubmit={handleSubmit} className="space-y-6">
 
-                {/* EMAIL FIELD */}
+                {/* MOBILE NUMBER FIELD */}
                 <div>
 
                   <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Email Address
+                    Mobile Number
                   </label>
 
-                  <div className="relative">
+                  <div className="flex gap-2">
+                    <div className="flex items-center rounded-lg border border-slate-300 bg-slate-100 px-3 text-sm font-medium text-slate-600">
+                      +91
+                    </div>
 
-                    <Mail
-                      size={19}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
+                    <div className="relative flex-1">
 
-                    <input
-                      type="email"
-                      placeholder="example@email.com"
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        setErrors((prev) => ({ ...prev, email: "" }));
-                        setMessage("");
-                      }}
-                      className={`w-full rounded-lg border bg-white py-3 pl-11 pr-4 text-slate-800 outline-none transition placeholder:text-slate-400 focus:ring-2 focus:ring-blue-100 ${
-                        errors.email
-                          ? "border-red-500"
-                          : "border-slate-300 focus:border-blue-600"
-                      }`}
-                    />
+                      <Phone
+                        size={19}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      />
 
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        placeholder="Enter 10-digit mobile number"
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                          setErrors((prev) => ({ ...prev, phone: "" }));
+                          setMessage("");
+                          setErrorMsg("");
+                        }}
+                        className={`w-full rounded-lg border bg-white py-3 pl-11 pr-4 text-slate-800 outline-none transition placeholder:text-slate-400 focus:ring-2 focus:ring-blue-100 ${
+                          errors.phone
+                            ? "border-red-500"
+                            : "border-slate-300 focus:border-blue-600"
+                        }`}
+                      />
+
+                    </div>
                   </div>
 
-                  {errors.email && (
+                  {errors.phone && (
                     <p className="mt-2 text-sm text-red-600">
-                      {errors.email}
+                      {errors.phone}
                     </p>
                   )}
 
@@ -216,6 +243,7 @@ function Login() {
                         setPassword(e.target.value);
                         setErrors((prev) => ({ ...prev, password: "" }));
                         setMessage("");
+                        setErrorMsg("");
                       }}
                       className={`w-full rounded-lg border bg-white py-3 pl-11 pr-12 text-slate-800 outline-none transition placeholder:text-slate-400 focus:ring-2 focus:ring-blue-100 ${
                         errors.password
@@ -252,12 +280,18 @@ function Login() {
                 {/* LOGIN BUTTON */}
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300 focus:ring-offset-2"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
                 >
-                  Sign In
+                  {loading ? "Signing In..." : "Sign In"}
                 </button>
 
-                {/* SUCCESS MESSAGE */}
+                {errorMsg && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    {errorMsg}
+                  </div>
+                )}
+
                 {message && (
                   <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">
                     {message}

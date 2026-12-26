@@ -1,14 +1,13 @@
-
 import { useState } from "react";
 import {
   UserRound,
-  Phone,
-  MapPin,
   GraduationCap,
   Clock,
   CarFront,
   Bike,
-  ArrowLeft,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,11 +23,14 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 
+import { registerLearner, verifyOtp, resendOtp } from "../../api/authApi";
+
 function LearnerRegistration() {
   const [formData, setFormData] = useState({
     fullName: "",
     mobile: "",
     email: "",
+    password: "",
     course: "",
     transmission: "manual",
     preferredTime: "",
@@ -36,8 +38,14 @@ function LearnerRegistration() {
     terms: false,
   });
 
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
-  const [submitted, setSubmitted] = useState(false);
+  const [step, setStep] = useState("form"); // "form" | "otp" | "done"
+  const [otp, setOtp] = useState("");
+  const [registeredPhone, setRegisteredPhone] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState("");
+  const [apiMessage, setApiMessage] = useState("");
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -46,6 +54,11 @@ function LearnerRegistration() {
       ...prev,
       [name]: value,
     }));
+
+    if (errors[name]) {
+      setErrors((prev) => ({ ...prev, [name]: "" }));
+    }
+    setApiError("");
   };
 
   const validateForm = () => {
@@ -57,6 +70,16 @@ function LearnerRegistration() {
 
     if (!/^[6-9]\d{9}$/.test(formData.mobile)) {
       newErrors.mobile = "Enter a valid 10-digit Indian mobile number.";
+    }
+
+    if (!formData.email.trim()) {
+      newErrors.email = "Email address is required.";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      newErrors.email = "Enter a valid email address.";
+    }
+
+    if (!formData.password || formData.password.length < 6) {
+      newErrors.password = "Password must be at least 6 characters.";
     }
 
     if (!formData.course) {
@@ -80,19 +103,165 @@ function LearnerRegistration() {
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setApiError("");
+    setApiMessage("");
 
     if (!validateForm()) return;
 
-    // Frontend demonstration only.
-    // Backend API integration will be added later.
+    try {
+      setLoading(true);
+      const res = await registerLearner({
+        full_name: formData.fullName.trim(),
+        email: formData.email.trim(),
+        phone: formData.mobile,
+        password: formData.password,
+        course_slug: formData.course,
+        transmission: formData.transmission,
+        preferred_time: formData.preferredTime,
+        pickup_address: formData.pickupAddress.trim(),
+      });
 
-    console.log("Learner enquiry:", formData);
-    setSubmitted(true);
+      setRegisteredPhone(res.data.user.phone);
+      setApiMessage(
+        res.message || "Enter the 6-digit OTP printed in the server console."
+      );
+      setStep("otp");
+    } catch (err) {
+      setApiError(err.message || "Registration failed. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  if (submitted) {
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setApiError("");
+    setApiMessage("");
+
+    if (otp.trim().length !== 6) {
+      setApiError("Please enter the 6-digit OTP.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const res = await verifyOtp(registeredPhone, otp.trim());
+      localStorage.setItem("token", res.data.token);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      setStep("done");
+    } catch (err) {
+      setApiError(err.message || "Invalid OTP. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setApiError("");
+    setApiMessage("");
+
+    try {
+      setLoading(true);
+      const res = await resendOtp(registeredPhone);
+      setApiMessage(res.message || "A new OTP has been printed in the server console.");
+    } catch (err) {
+      setApiError(err.message || "Could not resend OTP. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetForm = () => {
+    setStep("form");
+    setOtp("");
+    setRegisteredPhone("");
+    setApiError("");
+    setApiMessage("");
+    setErrors({});
+    setFormData({
+      fullName: "",
+      mobile: "",
+      email: "",
+      password: "",
+      course: "",
+      transmission: "manual",
+      preferredTime: "",
+      pickupAddress: "",
+      terms: false,
+    });
+  };
+
+  // STEP 2: OTP VERIFICATION SCREEN
+  if (step === "otp") {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <Card className="w-full max-w-md border-slate-200 shadow-sm">
+          <CardHeader className="text-center space-y-2">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-blue-100 text-blue-600">
+              <ShieldCheck size={30} />
+            </div>
+            <CardTitle className="text-2xl">Verify Mobile Number</CardTitle>
+            <CardDescription>
+              Enter the 6-digit OTP printed in the server console for{" "}
+              <span className="font-medium text-slate-800">+{registeredPhone}</span>.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent>
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <Input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Enter 6-digit OTP"
+                value={otp}
+                onChange={(e) => {
+                  setOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                  setApiError("");
+                }}
+                className="text-center text-lg tracking-widest"
+              />
+
+              {apiError && (
+                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  {apiError}
+                </div>
+              )}
+
+              {apiMessage && (
+                <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700">
+                  {apiMessage}
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-blue-600 hover:bg-blue-700"
+              >
+                {loading ? "Verifying..." : "Verify & Continue"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                disabled={loading}
+                onClick={handleResendOtp}
+                className="w-full"
+              >
+                Resend OTP
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // STEP 3: SUCCESS SCREEN
+  if (step === "done") {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <Card className="w-full max-w-lg border-slate-200 shadow-sm">
@@ -102,40 +271,28 @@ function LearnerRegistration() {
             </div>
 
             <h1 className="text-2xl font-bold text-slate-900">
-              Enquiry Submitted!
+              Registration Verified!
             </h1>
 
             <p className="text-slate-600">
-              Your registration details have been submitted successfully.
-              Our staff will review your enquiry and contact you.
+              Your account is verified and your course enrollment request has been saved.
+              Our staff will review your enrollment and contact you.
             </p>
 
             <div className="rounded-lg bg-amber-50 border border-amber-200 p-4">
               <p className="font-semibold text-amber-800">
-                Application Status: Pending Approval
+                Enrollment Status: Pending Approval
               </p>
               <p className="mt-1 text-sm text-amber-700">
-                Your learner account will be activated after staff approval.
+                You will be notified once FirstGear staff approves your schedule.
               </p>
             </div>
 
             <Button
               className="w-full bg-blue-600 hover:bg-blue-700"
-              onClick={() => {
-                setSubmitted(false);
-                setFormData({
-                  fullName: "",
-                  mobile: "",
-                  email: "",
-                  course: "",
-                  transmission: "manual",
-                  preferredTime: "",
-                  pickupAddress: "",
-                  terms: false,
-                });
-              }}
+              onClick={resetForm}
             >
-              Submit Another Enquiry
+              Register Another Learner
             </Button>
           </CardContent>
         </Card>
@@ -143,6 +300,7 @@ function LearnerRegistration() {
     );
   }
 
+  // STEP 1: REGISTRATION FORM
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 lg:py-12">
       <div className="mx-auto max-w-3xl">
@@ -171,8 +329,7 @@ function LearnerRegistration() {
             </CardTitle>
 
             <CardDescription>
-              Fill in your details to start your driving journey.
-              Our team will review your enquiry.
+              Fill in your details to create your account and start your driving journey.
             </CardDescription>
           </CardHeader>
 
@@ -221,12 +378,16 @@ function LearnerRegistration() {
                       maxLength={10}
                       placeholder="Enter 10-digit mobile number"
                       value={formData.mobile}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setFormData((prev) => ({
                           ...prev,
                           mobile: e.target.value.replace(/\D/g, "").slice(0, 10),
-                        }))
-                      }
+                        }));
+                        if (errors.mobile) {
+                          setErrors((prev) => ({ ...prev, mobile: "" }));
+                        }
+                        setApiError("");
+                      }}
                     />
                   </div>
 
@@ -238,9 +399,7 @@ function LearnerRegistration() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="email">
-                    Email Address (Optional)
-                  </Label>
+                  <Label htmlFor="email">Email Address *</Label>
 
                   <Input
                     id="email"
@@ -250,6 +409,42 @@ function LearnerRegistration() {
                     value={formData.email}
                     onChange={handleChange}
                   />
+
+                  {errors.email && (
+                    <p className="text-sm text-red-600">
+                      {errors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="password">Password *</Label>
+
+                  <div className="relative">
+                    <Input
+                      id="password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Create a password (min 6 characters)"
+                      value={formData.password}
+                      onChange={handleChange}
+                      className="pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-blue-600"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+
+                  {errors.password && (
+                    <p className="text-sm text-red-600">
+                      {errors.password}
+                    </p>
+                  )}
                 </div>
               </section>
 
@@ -298,12 +493,15 @@ function LearnerRegistration() {
                       <button
                         key={course.value}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setFormData((prev) => ({
                             ...prev,
                             course: course.value,
-                          }))
-                        }
+                          }));
+                          if (errors.course) {
+                            setErrors((prev) => ({ ...prev, course: "" }));
+                          }
+                        }}
                         className={`rounded-xl border p-4 text-left transition ${
                           selected
                             ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
@@ -311,10 +509,7 @@ function LearnerRegistration() {
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <Icon
-                            size={22}
-                            className="text-blue-600"
-                          />
+                          <Icon size={22} className="text-blue-600" />
 
                           {selected && (
                             <span className="text-xs font-semibold text-blue-700">
@@ -435,12 +630,15 @@ function LearnerRegistration() {
                   <Checkbox
                     id="terms"
                     checked={formData.terms}
-                    onCheckedChange={(checked) =>
+                    onCheckedChange={(checked) => {
                       setFormData((prev) => ({
                         ...prev,
                         terms: checked === true,
-                      }))
-                    }
+                      }));
+                      if (errors.terms) {
+                        setErrors((prev) => ({ ...prev, terms: "" }));
+                      }
+                    }}
                   />
 
                   <Label
@@ -459,16 +657,23 @@ function LearnerRegistration() {
                 )}
               </div>
 
+              {apiError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  {apiError}
+                </div>
+              )}
+
               {/* Submit */}
               <Button
                 type="submit"
+                disabled={loading}
                 className="h-11 w-full bg-blue-600 text-base hover:bg-blue-700"
               >
-                Submit Registration
+                {loading ? "Submitting..." : "Submit Registration"}
               </Button>
 
               <p className="text-center text-xs text-slate-500">
-                Your account will be activated only after staff approval.
+                Your enrollment will be activated after mobile OTP verification and staff approval.
               </p>
 
             </form>
