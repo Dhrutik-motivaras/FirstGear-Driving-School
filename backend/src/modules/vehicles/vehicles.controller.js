@@ -11,6 +11,14 @@ export const listVehicles = async (req, res, next) => {
     const conditions = [];
     const values = [];
 
+    // Instructors only see vehicles assigned to them OR vehicles that are Available
+    if (req.user?.role === 'Instructor') {
+      values.push(req.user.id);
+      conditions.push(
+        `(v.assigned_instructor_id = $${values.length} OR v.status = 'Available')`
+      );
+    }
+
     if (type && type.trim()) {
       values.push(type.trim());
       conditions.push(`v.type = $${values.length}`);
@@ -86,14 +94,23 @@ export const getVehicleById = async (req, res, next) => {
       return sendError(res, 404, 'Vehicle not found.');
     }
 
+    const vehicle = result.rows[0];
+
+    if (
+      req.user?.role === 'Instructor' &&
+      vehicle.assigned_instructor_id !== req.user.id &&
+      vehicle.status !== 'Available'
+    ) {
+      return sendError(res, 403, 'You do not have permission to view this vehicle.');
+    }
+
     return sendSuccess(res, 200, 'Vehicle fetched successfully.', {
-      vehicle: result.rows[0],
+      vehicle,
     });
   } catch (err) {
     next(err);
   }
 };
-
 // Admin only: Add a new vehicle
 export const createVehicle = async (req, res, next) => {
   try {
