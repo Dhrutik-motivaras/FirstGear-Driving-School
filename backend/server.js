@@ -5,6 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import authRoutes from './src/modules/auth/auth.routes.js';
 import userRoutes from './src/modules/users/users.routes.js';
+import courseRoutes from './modules/courses/courses.routes.js';
 import { errorHandler } from './src/middlewares/error.middleware.js';
 import { sendError } from './src/utils/response.js';
 
@@ -26,6 +27,7 @@ app.get('/api/health', (req, res) => {
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/courses', courseRoutes);
 
 // 404 handler
 app.use((req, res) => {
