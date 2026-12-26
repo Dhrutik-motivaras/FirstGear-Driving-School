@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Eye,
   EyeOff,
@@ -224,9 +225,17 @@ function Login() {
                 {/* PASSWORD FIELD */}
                 <div>
 
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Password
-                  </label>
+                  <div className="mb-2 flex items-center justify-between">
+                    <label className="block text-sm font-semibold text-slate-700">
+                      Password
+                    </label>
+                    <Link
+                      to="/forgot-password"
+                      className="text-sm font-medium text-blue-600 hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
 
                   <div className="relative">
 
@@ -303,11 +312,17 @@ function Login() {
               {/* FOOTER */}
               <div className="mt-8 border-t border-slate-200 pt-6">
 
-                <p className="text-center text-sm text-slate-500">
-                  Secure access for authorized users.
+                <p className="text-center text-sm text-slate-600">
+                  Don&apos;t have an account?{" "}
+                  <Link
+                    to="/register"
+                    className="font-semibold text-blue-600 hover:underline"
+                  >
+                    Register
+                  </Link>
                 </p>
 
-                <p className="mt-2 text-center text-xs text-slate-400">
+                <p className="mt-3 text-center text-xs text-slate-400">
                   Admin · Staff · Instructor · Learner
                 </p>
 

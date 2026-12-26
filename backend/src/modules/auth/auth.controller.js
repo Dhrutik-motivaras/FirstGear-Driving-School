@@ -7,9 +7,11 @@ import { sendSuccess, sendError } from '../../utils/response.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const issueOtpForUser = async (userId, phone) => {
+const issueOtpForUser = async (userId, phone, dbClient = null) => {
+  const exec = dbClient ? (text, params) => dbClient.query(text, params) : query;
+
   // Invalidate any previous unused OTPs for this user
-  await query(
+  await exec(
     'UPDATE otp_verifications SET used = TRUE WHERE user_id = $1 AND used = FALSE',
     [userId]
   );
@@ -18,13 +20,27 @@ const issueOtpForUser = async (userId, phone) => {
   const otpHash = await hashPassword(otp);
   const expiresAt = getOtpExpiry(10);
 
-  await query(
+  await exec(
     `INSERT INTO otp_verifications (user_id, otp_hash, expires_at)
      VALUES ($1, $2, $3)`,
     [userId, otpHash, expiresAt]
   );
 
-  await sendOtpSms(phone, otp);
+  return otp;
+};
+
+// Helper to calculate exact age from YYYY-MM-DD
+const calculateAge = (dobString) => {
+  const dob = new Date(dobString);
+  if (Number.isNaN(dob.getTime())) return null;
+
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const monthDiff = today.getMonth() - dob.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+    age--;
+  }
+  return age;
 };
 
 export const registerLearner = async (req, res, next) => {
@@ -35,11 +51,8 @@ export const registerLearner = async (req, res, next) => {
       full_name,
       email,
       phone,
+      date_of_birth,
       password,
-      course_slug,       // e.g. 'two-wheeler', 'car-learner', 'car-licence', 'refresher'
-      transmission,      // 'manual' | 'automatic'
-      preferred_time,    // e.g. '06:00-09:00'
-      pickup_address,
     } = req.body;
 
     // 1. Validate required fields
@@ -53,17 +66,19 @@ export const registerLearner = async (req, res, next) => {
     if (!normalizedPhone) {
       return sendError(res, 400, 'Please enter a valid 10-digit Indian mobile number.');
     }
+    if (!date_of_birth) {
+      return sendError(res, 400, 'Date of birth is required.');
+    }
+    const age = calculateAge(date_of_birth);
+    if (age === null || age < 16 || age > 100) {
+      return sendError(
+        res,
+        400,
+        'You must be at least 16 years old to register (16+ for gearless two-wheelers, 18+ for cars/geared vehicles).'
+      );
+    }
     if (!password || password.length < 6) {
       return sendError(res, 400, 'Password must be at least 6 characters long.');
-    }
-    if (!course_slug) {
-      return sendError(res, 400, 'Please select a course.');
-    }
-    if (!preferred_time) {
-      return sendError(res, 400, 'Please select your preferred time slot.');
-    }
-    if (!pickup_address || !pickup_address.trim()) {
-      return sendError(res, 400, 'Pickup address is required.');
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -71,74 +86,91 @@ export const registerLearner = async (req, res, next) => {
     // 2. Start transaction
     await client.query('BEGIN');
 
-    const existing = await client.query(
-      'SELECT id FROM users WHERE email = $1',
-      [normalizedEmail]
+    // Check BOTH email and phone for duplicates
+    const existingRes = await client.query(
+      `SELECT id, email, phone, is_verified
+       FROM users
+       WHERE email = $1 OR phone = $2`,
+      [normalizedEmail, normalizedPhone]
     );
-    if (existing.rows.length > 0) {
+
+    const existingUsers = existingRes.rows;
+
+    // Block if ANY matching account is already verified
+    const verifiedMatch = existingUsers.find((u) => u.is_verified);
+    if (verifiedMatch) {
       await client.query('ROLLBACK');
+      if (verifiedMatch.phone === normalizedPhone) {
+        return sendError(res, 409, 'An account with this mobile number already exists. Please log in instead.');
+      }
       return sendError(res, 409, 'An account with this email already exists. Please log in instead.');
     }
 
-    // 3. Look up selected course by slug
-    const courseRes = await client.query(
-      'SELECT id, title FROM courses WHERE slug = $1 AND is_active = TRUE',
-      [course_slug]
-    );
-    if (courseRes.rows.length === 0) {
+    // Block if email belongs to one unverified user and phone belongs to a DIFFERENT unverified user
+    if (existingUsers.length > 1) {
       await client.query('ROLLBACK');
-      return sendError(res, 400, 'Selected course is invalid or unavailable.');
+      return sendError(
+        res,
+        409,
+        'The email and mobile number are associated with different pending registrations. Please use matching details.'
+      );
     }
-    const course = courseRes.rows[0];
 
-    // 4. Create Learner user (unverified until OTP step)
     const passwordHash = await hashPassword(password);
-    const userRes = await client.query(
-      `INSERT INTO users (full_name, email, phone, password_hash, role, is_verified)
-       VALUES ($1, $2, $3, $4, 'Learner', FALSE)
-       RETURNING id, full_name, email, phone, role, is_active, is_verified, created_at`,
-      [full_name.trim(), normalizedEmail, normalizedPhone, passwordHash]
-    );
-    const user = userRes.rows[0];
+    let user;
 
-    // 5. Create Pending enrollment linked to the user & course
-    const enrollmentRes = await client.query(
-      `INSERT INTO enrollments (learner_id, course_id, status, transmission, preferred_time, pickup_address)
-       VALUES ($1, $2, 'Pending', $3, $4, $5)
-       RETURNING id, course_id, status, transmission, preferred_time, pickup_address, applied_at`,
-      [
-        user.id,
-        course.id,
-        ['manual', 'automatic'].includes(transmission) ? transmission : 'manual',
-        preferred_time,
-        pickup_address.trim(),
-      ]
-    );
+    if (existingUsers.length === 1) {
+      // Resume abandoned unverified registration by updating details & re-issuing OTP
+      const unverifiedUser = existingUsers[0];
+      const updatedRes = await client.query(
+        `UPDATE users
+         SET full_name = $1,
+             email = $2,
+             phone = $3,
+             date_of_birth = $4,
+             password_hash = $5,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $6
+         RETURNING id, full_name, email, phone, date_of_birth, role, is_active, is_verified, created_at`,
+        [
+          full_name.trim(),
+          normalizedEmail,
+          normalizedPhone,
+          date_of_birth,
+          passwordHash,
+          unverifiedUser.id,
+        ]
+      );
+      user = updatedRes.rows[0];
+    } else {
+      // Brand new Learner user (unverified until OTP step)
+      const userRes = await client.query(
+        `INSERT INTO users (full_name, email, phone, date_of_birth, password_hash, role, is_verified)
+         VALUES ($1, $2, $3, $4, $5, 'Learner', FALSE)
+         RETURNING id, full_name, email, phone, date_of_birth, role, is_active, is_verified, created_at`,
+        [full_name.trim(), normalizedEmail, normalizedPhone, date_of_birth, passwordHash]
+      );
+      user = userRes.rows[0];
+    }
 
-    // 6. Generate & store OTP in same transaction
-    const otp = generateOtp();
-    const otpHash = await hashPassword(otp);
-    const expiresAt = getOtpExpiry(10);
-
-    await client.query(
-      `INSERT INTO otp_verifications (user_id, otp_hash, expires_at)
-       VALUES ($1, $2, $3)`,
-      [user.id, otpHash, expiresAt]
-    );
+    // 3. Invalidate old OTPs (if any) & generate a fresh OTP in the same transaction
+    const otp = await issueOtpForUser(user.id, normalizedPhone, client);
 
     await client.query('COMMIT');
 
-    // 7. Print OTP in console (after commit so we never send OTP for a rolled-back user)
+    // 4. Send/print OTP only after transaction commits
     await sendOtpSms(normalizedPhone, otp);
 
     return sendSuccess(
       res,
-      201,
-      'Account created! Enter the 6-digit OTP printed in the server console to verify.',
+      existingUsers.length === 1 ? 200 : 201,
+      existingUsers.length === 1
+        ? 'Pending registration found. A fresh 6-digit OTP has been sent to verify your account.'
+        : 'Enter the 6-digit OTP to verify.',
       {
         user,
-        enrollment: { ...enrollmentRes.rows[0], course_title: course.title },
         requires_verification: true,
+        resumed: existingUsers.length === 1,
       }
     );
   } catch (err) {
@@ -162,7 +194,7 @@ export const verifyOtp = async (req, res, next) => {
     }
 
     const userResult = await query(
-      `SELECT id, full_name, email, phone, role, is_active, is_verified, created_at
+      `SELECT id, full_name, email, phone, date_of_birth, role, is_active, is_verified, created_at
        FROM users
        WHERE phone = $1
        ORDER BY created_at DESC
@@ -209,7 +241,7 @@ export const verifyOtp = async (req, res, next) => {
       `UPDATE users
        SET is_verified = TRUE, updated_at = CURRENT_TIMESTAMP
        WHERE id = $1
-       RETURNING id, full_name, email, phone, role, is_active, is_verified, created_at`,
+       RETURNING id, full_name, email, phone, date_of_birth, role, is_active, is_verified, created_at`,
       [user.id]
     );
 
@@ -270,7 +302,8 @@ export const resendOtp = async (req, res, next) => {
       }
     }
 
-    await issueOtpForUser(user.id, normalizedPhone);
+    const otp = await issueOtpForUser(user.id, normalizedPhone);
+    await sendOtpSms(normalizedPhone, otp);
 
     return sendSuccess(res, 200, 'A new OTP has been printed in the server console.');
   } catch (err) {
@@ -292,9 +325,11 @@ export const login = async (req, res, next) => {
     }
 
     const result = await query(
-      `SELECT id, full_name, email, phone, role, is_active, is_verified, password_hash, created_at
+      `SELECT id, full_name, email, phone, date_of_birth, role, is_active, is_verified, password_hash, created_at
        FROM users
-       WHERE phone = $1`,
+       WHERE phone = $1
+       ORDER BY is_verified DESC, created_at DESC
+       LIMIT 1`,
       [normalizedPhone]
     );
 
@@ -363,6 +398,140 @@ export const changePassword = async (req, res, next) => {
     );
 
     return sendSuccess(res, 200, 'Password updated successfully.');
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const forgotPassword = async (req, res, next) => {
+  try {
+    const { phone } = req.body;
+    const normalizedPhone = normalizeIndianPhone(phone);
+
+    if (!normalizedPhone) {
+      return sendError(res, 400, 'Please enter a valid 10-digit Indian mobile number.');
+    }
+
+    const userResult = await query(
+      `SELECT id, phone, is_active
+       FROM users
+       WHERE phone = $1
+       ORDER BY is_verified DESC, created_at DESC
+       LIMIT 1`,
+      [normalizedPhone]
+    );
+
+    if (userResult.rows.length === 0) {
+      return sendError(res, 404, 'No account found with this mobile number.');
+    }
+
+    const user = userResult.rows[0];
+    if (!user.is_active) {
+      return sendError(res, 403, 'Your account has been deactivated. Please contact the driving school office.');
+    }
+
+    // Same 60-second cooldown check as resendOtp
+    const recentOtp = await query(
+      `SELECT created_at
+       FROM otp_verifications
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [user.id]
+    );
+
+    if (recentOtp.rows.length > 0) {
+      const elapsedMs = Date.now() - new Date(recentOtp.rows[0].created_at).getTime();
+      if (elapsedMs < 60 * 1000) {
+        const waitSec = Math.ceil((60 * 1000 - elapsedMs) / 1000);
+        return sendError(res, 429, `Please wait ${waitSec} seconds before requesting a new OTP.`);
+      }
+    }
+
+    const otp = await issueOtpForUser(user.id, normalizedPhone);
+    await sendOtpSms(normalizedPhone, otp);
+
+    return sendSuccess(
+      res,
+      200,
+      'A 6-digit password reset OTP has been printed in the server console.',
+      { phone: normalizedPhone }
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const resetPassword = async (req, res, next) => {
+  try {
+    const { phone, otp, new_password } = req.body;
+    const normalizedPhone = normalizeIndianPhone(phone);
+
+    if (!normalizedPhone) {
+      return sendError(res, 400, 'Please enter a valid mobile number.');
+    }
+    if (!otp || String(otp).trim().length !== 6) {
+      return sendError(res, 400, 'Please enter the 6-digit OTP.');
+    }
+    if (!new_password || new_password.length < 6) {
+      return sendError(res, 400, 'New password must be at least 6 characters long.');
+    }
+
+    const userResult = await query(
+      `SELECT id, password_hash
+       FROM users
+       WHERE phone = $1
+       ORDER BY is_verified DESC, created_at DESC
+       LIMIT 1`,
+      [normalizedPhone]
+    );
+
+    if (userResult.rows.length === 0) {
+      return sendError(res, 404, 'No account found with this mobile number.');
+    }
+
+    const user = userResult.rows[0];
+
+    const otpResult = await query(
+      `SELECT id, otp_hash, expires_at
+       FROM otp_verifications
+       WHERE user_id = $1 AND used = FALSE
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [user.id]
+    );
+
+    if (otpResult.rows.length === 0) {
+      return sendError(res, 400, 'No active OTP found. Please request a new OTP.');
+    }
+
+    const record = otpResult.rows[0];
+    if (new Date() > new Date(record.expires_at)) {
+      await query('UPDATE otp_verifications SET used = TRUE WHERE id = $1', [record.id]);
+      return sendError(res, 400, 'OTP has expired. Please request a new one.');
+    }
+
+    const isOtpMatch = await comparePassword(String(otp).trim(), record.otp_hash);
+    if (!isOtpMatch) {
+      return sendError(res, 400, 'Invalid OTP. Please check the code and try again.');
+    }
+
+    const isSamePassword = await comparePassword(new_password, user.password_hash);
+    if (isSamePassword) {
+      return sendError(res, 400, 'New password must be different from your current password.');
+    }
+
+    const newHash = await hashPassword(new_password);
+
+    await query('UPDATE otp_verifications SET used = TRUE WHERE id = $1', [record.id]);
+    await query(
+      `UPDATE users
+       SET password_hash = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2`,
+      [newHash, user.id]
+    );
+
+    return sendSuccess(res, 200, 'Password reset successfully! You can now log in.');
   } catch (err) {
     next(err);
   }

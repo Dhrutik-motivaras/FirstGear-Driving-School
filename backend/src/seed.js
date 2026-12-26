@@ -26,6 +26,7 @@ const seedUsers = [
   },
 ];
 
+
 async function runSeed() {
   try {
     console.log('Seeding default users...\n');
