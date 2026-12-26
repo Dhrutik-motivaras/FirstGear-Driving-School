@@ -319,3 +319,167 @@ export const updateLessonStatus = async (req, res, next) => {
     next(err);
   }
 };
+
+
+
+
+// Admin / Staff: Reschedule a lesson (date, time, instructor, vehicle, status, notes)
+export const rescheduleLesson = async (req, res, next) => {
+  try {
+    const lessonId = Number(req.params.id);
+    if (!Number.isInteger(lessonId) || lessonId <= 0) {
+      return sendError(res, 400, 'Invalid lesson ID.');
+    }
+
+    const existingRes = await query(
+      `SELECT id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes
+       FROM lessons
+       WHERE id = $1`,
+      [lessonId]
+    );
+
+    if (existingRes.rows.length === 0) {
+      return sendError(res, 404, 'Lesson not found.');
+    }
+
+    const current = existingRes.rows[0];
+
+    const newInstructorId = req.body.instructor_id
+      ? Number(req.body.instructor_id)
+      : current.instructor_id;
+    const newVehicleId =
+      req.body.vehicle_id !== undefined
+        ? req.body.vehicle_id
+          ? Number(req.body.vehicle_id)
+          : null
+        : current.vehicle_id;
+    const newDate = req.body.lesson_date || current.lesson_date;
+    const newStartTime = req.body.start_time || current.start_time;
+    const newEndTime = req.body.end_time || current.end_time;
+    const newStatus = req.body.status || current.status;
+    const newNotes =
+      req.body.instructor_notes !== undefined
+        ? req.body.instructor_notes?.trim() || null
+        : current.instructor_notes;
+
+    if (!VALID_STATUSES.includes(newStatus)) {
+      return sendError(
+        res,
+        400,
+        `Invalid status. Use one of: ${VALID_STATUSES.join(', ')}.`
+      );
+    }
+
+    if (newStartTime >= newEndTime) {
+      return sendError(res, 400, 'end_time must be after start_time.');
+    }
+
+    // Only check slot overlaps if the lesson is Scheduled
+    if (newStatus === 'Scheduled') {
+      const instConflict = await query(
+        `SELECT id FROM lessons
+         WHERE instructor_id = $1
+           AND lesson_date = $2
+           AND status::text = 'Scheduled'
+           AND id <> $5
+           AND start_time < $4
+           AND end_time > $3`,
+        [newInstructorId, newDate, newStartTime, newEndTime, lessonId]
+      );
+      if (instConflict.rows.length > 0) {
+        return sendError(
+          res,
+          409,
+          'This instructor already has another scheduled lesson during that time slot.'
+        );
+      }
+
+      if (newVehicleId) {
+        const vehConflict = await query(
+          `SELECT id FROM lessons
+           WHERE vehicle_id = $1
+             AND lesson_date = $2
+             AND status::text = 'Scheduled'
+             AND id <> $5
+             AND start_time < $4
+             AND end_time > $3`,
+          [newVehicleId, newDate, newStartTime, newEndTime, lessonId]
+        );
+        if (vehConflict.rows.length > 0) {
+          return sendError(
+            res,
+            409,
+            'This vehicle is already booked during that time slot.'
+          );
+        }
+      }
+    }
+
+    const result = await query(
+      `UPDATE lessons
+       SET instructor_id = $1,
+           vehicle_id = $2,
+           lesson_date = $3,
+           start_time = $4,
+           end_time = $5,
+           status = $6,
+           instructor_notes = $7
+       WHERE id = $8
+       RETURNING id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes, created_at`,
+      [
+        newInstructorId,
+        newVehicleId,
+        newDate,
+        newStartTime,
+        newEndTime,
+        newStatus,
+        newNotes,
+        lessonId,
+      ]
+    );
+
+    return sendSuccess(res, 200, 'Lesson rescheduled successfully.', {
+      lesson: result.rows[0],
+    });
+  } catch (err) {
+    if (err.code === '22P02') {
+      return sendError(res, 400, 'Invalid date, time, or status value.');
+    }
+    next(err);
+  }
+};
+
+// Instructor: Get unique list of learners assigned to them
+export const getInstructorLearners = async (req, res, next) => {
+  try {
+    const instructorId = req.user.id;
+
+    const result = await query(
+      `SELECT learner.id AS learner_id,
+              learner.full_name,
+              learner.phone,
+              e.id AS enrollment_id,
+              c.title AS course_title,
+              c.vehicle_category,
+              c.total_sessions,
+              COUNT(ls.id)::int AS scheduled_sessions,
+              COUNT(ls.id) FILTER (WHERE ls.status::text = 'Completed')::int AS completed_sessions,
+              MIN(ls.lesson_date) FILTER (WHERE ls.status::text = 'Scheduled' AND ls.lesson_date >= CURRENT_DATE) AS next_lesson_date
+       FROM lessons ls
+       JOIN enrollments e ON e.id = ls.enrollment_id
+       JOIN users learner ON learner.id = e.learner_id
+       JOIN courses c ON c.id = e.course_id
+       WHERE ls.instructor_id = $1
+       GROUP BY learner.id, learner.full_name, learner.phone, e.id, c.title, c.vehicle_category, c.total_sessions
+       ORDER BY learner.full_name ASC`,
+      [instructorId]
+    );
+
+    return sendSuccess(res, 200, 'Assigned learners fetched successfully.', {
+      count: result.rows.length,
+      learners: result.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
