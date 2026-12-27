@@ -50,6 +50,13 @@ const EMPTY_CREATE_FORM = {
   instructor_notes: "",
 };
 
+// Allow LMV_Manual and LMV_Automatic to match each other
+const isVehicleCompatible = (vehicleType, courseCategory) => {
+  if (vehicleType === courseCategory) return true;
+  const lmvTypes = ["LMV_Manual", "LMV_Automatic"];
+  return lmvTypes.includes(vehicleType) && lmvTypes.includes(courseCategory);
+};
+
 const LessonsManagement = () => {
   const storedUser = localStorage.getItem("user");
   const currentUser = storedUser ? JSON.parse(storedUser) : null;
@@ -109,6 +116,18 @@ const LessonsManagement = () => {
     }
   };
 
+  const fetchVehicles = async () => {
+    if (!isAdminOrStaff) return;
+    try {
+      const vehRes = await apiRequest("/vehicles");
+      setVehicles(
+        (vehRes?.data?.vehicles || []).filter((v) => v.status !== "Retired")
+      );
+    } catch {
+      // ignore background refresh error
+    }
+  };
+
   useEffect(() => {
     fetchLessons();
   }, [statusFilter, dateFilter, appliedSearch]);
@@ -134,13 +153,31 @@ const LessonsManagement = () => {
     if (role !== "Instructor") return;
     apiRequest("/lessons/my-learners")
       .then((res) => setAssignedLearners(res?.data?.learners || []))
-      .catch(() => {});
+      .catch((err) =>
+        setError(err.message || "Failed to load assigned learners.")
+      );
   }, [role]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setAppliedSearch(search.trim());
   };
+
+  // Filter vehicles compatible with the selected course's vehicle_category
+  const selectedCreateEnrollment = enrollments.find(
+    (enr) => String(enr.id) === String(createForm.enrollment_id)
+  );
+  const matchingCreateVehicles = selectedCreateEnrollment
+    ? vehicles.filter((v) =>
+        isVehicleCompatible(v.type, selectedCreateEnrollment.vehicle_category)
+      )
+    : [];
+
+  const matchingEditVehicles = editingLesson
+    ? vehicles.filter((v) =>
+        isVehicleCompatible(v.type, editingLesson.vehicle_category)
+      )
+    : [];
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
@@ -164,7 +201,7 @@ const LessonsManagement = () => {
       });
       setCreateOpen(false);
       setCreateForm(EMPTY_CREATE_FORM);
-      fetchLessons();
+      await Promise.all([fetchLessons(), fetchVehicles()]);
     } catch (err) {
       setFormError(err.message || "Could not schedule lesson.");
     } finally {
@@ -172,12 +209,25 @@ const LessonsManagement = () => {
     }
   };
 
+  // Safe YYYY-MM-DD parser without UTC timezone shift
+  const toInputDate = (dateStr) => {
+    if (!dateStr) return "";
+    if (typeof dateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+      return dateStr.slice(0, 10);
+    }
+    const d = new Date(dateStr);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  };
+
   const openEditModal = (lesson) => {
     setEditingLesson(lesson);
     setEditForm({
       instructor_id: lesson.instructor_id || "",
       vehicle_id: lesson.vehicle_id || "",
-      lesson_date: lesson.lesson_date ? lesson.lesson_date.slice(0, 10) : "",
+      lesson_date: toInputDate(lesson.lesson_date),
       start_time: lesson.start_time ? lesson.start_time.slice(0, 5) : "",
       end_time: lesson.end_time ? lesson.end_time.slice(0, 5) : "",
       status: lesson.status || "Scheduled",
@@ -219,7 +269,7 @@ const LessonsManagement = () => {
         });
       }
       setEditingLesson(null);
-      fetchLessons();
+      await Promise.all([fetchLessons(), fetchVehicles()]);
     } catch (err) {
       setEditError(err.message || "Could not update lesson.");
     } finally {
@@ -229,11 +279,16 @@ const LessonsManagement = () => {
 
   const formatDate = (dateStr) => {
     if (!dateStr) return "—";
-    return new Date(dateStr).toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
+    const [year, month, day] = toInputDate(dateStr).split("-");
+    if (!year || !month || !day) return dateStr;
+    return new Date(Number(year), Number(month) - 1, Number(day)).toLocaleDateString(
+      "en-IN",
+      {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }
+    );
   };
 
   const formatTime = (timeStr) => {
@@ -267,6 +322,7 @@ const LessonsManagement = () => {
             onClick={() => {
               setCreateForm(EMPTY_CREATE_FORM);
               setFormError("");
+              fetchVehicles();
               setCreateOpen(true);
             }}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
@@ -502,6 +558,7 @@ const LessonsManagement = () => {
                     setCreateForm({
                       ...createForm,
                       enrollment_id: e.target.value,
+                      vehicle_id: "",
                     })
                   }
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -545,6 +602,7 @@ const LessonsManagement = () => {
                     Vehicle (optional)
                   </label>
                   <select
+                    disabled={!selectedCreateEnrollment}
                     value={createForm.vehicle_id}
                     onChange={(e) =>
                       setCreateForm({
@@ -552,12 +610,16 @@ const LessonsManagement = () => {
                         vehicle_id: e.target.value,
                       })
                     }
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
                   >
-                    <option value="">None / Unassigned</option>
-                    {vehicles.map((v) => (
+                    <option value="">
+                      {selectedCreateEnrollment
+                        ? "None / Unassigned"
+                        : "Select enrollment first"}
+                    </option>
+                    {matchingCreateVehicles.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.registration_no} — {v.model}
+                        {v.registration_no} — {v.model} ({v.status.replace("_", " ")})
                       </option>
                     ))}
                   </select>
@@ -726,9 +788,9 @@ const LessonsManagement = () => {
                         className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                       >
                         <option value="">None / Unassigned</option>
-                        {vehicles.map((v) => (
+                        {matchingEditVehicles.map((v) => (
                           <option key={v.id} value={v.id}>
-                            {v.registration_no} — {v.model}
+                            {v.registration_no} — {v.model} ({v.status.replace("_", " ")})
                           </option>
                         ))}
                       </select>

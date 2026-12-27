@@ -4,6 +4,73 @@ import { sendSuccess, sendError } from '../../utils/response.js';
 // Match these to your PostgreSQL `lesson_status` enum labels
 const VALID_STATUSES = ['Scheduled', 'Completed', 'Absent', 'Cancelled'];
 
+// Allow LMV_Manual and LMV_Automatic to match each other
+const isVehicleCompatible = (vehicleType, courseCategory) => {
+  if (vehicleType === courseCategory) return true;
+  const lmvTypes = ['LMV_Manual', 'LMV_Automatic'];
+  return lmvTypes.includes(vehicleType) && lmvTypes.includes(courseCategory);
+};
+
+// Ensure assigned vehicle type is compatible with the enrolled course's vehicle_category
+const validateVehicleMatchesCourse = async (vehicleId, enrollmentId) => {
+  if (!vehicleId) return { ok: true };
+
+  const res = await query(
+    `SELECT v.id, v.type AS vehicle_type, v.model, c.vehicle_category, c.title AS course_title
+     FROM vehicles v
+     JOIN enrollments e ON e.id = $2
+     JOIN courses c ON c.id = e.course_id
+     WHERE v.id = $1`,
+    [Number(vehicleId), Number(enrollmentId)]
+  );
+
+  if (res.rows.length === 0) {
+    return { ok: false, status: 404, message: 'Vehicle or enrollment not found.' };
+  }
+
+  const { vehicle_type, model, vehicle_category, course_title } = res.rows[0];
+  if (!isVehicleCompatible(vehicle_type, vehicle_category)) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Vehicle "${model}" (${vehicle_type}) does not match course "${course_title}" (${vehicle_category}).`,
+    };
+  }
+
+  return { ok: true };
+};
+
+// Sync vehicle status based on whether it has any Scheduled lessons
+const syncVehicleStatus = async (vehicleId) => {
+  if (!vehicleId) return;
+
+  const vehRes = await query(
+    `SELECT status::text AS status FROM vehicles WHERE id = $1`,
+    [Number(vehicleId)]
+  );
+  if (vehRes.rows.length === 0) return;
+
+  const currentStatus = vehRes.rows[0].status;
+  if (currentStatus === 'Maintenance' || currentStatus === 'Retired') return;
+
+  const scheduledRes = await query(
+    `SELECT COUNT(*)::int AS cnt
+     FROM lessons
+     WHERE vehicle_id = $1 AND status::text = 'Scheduled'`,
+    [Number(vehicleId)]
+  );
+
+  // NOTE: Make sure 'In_Use' matches your exact PostgreSQL `vehicle_status` enum label
+  const nextStatus = scheduledRes.rows[0].cnt > 0 ? 'In_Use' : 'Available';
+
+  if (currentStatus !== nextStatus) {
+    await query(
+      `UPDATE vehicles SET status = $1 WHERE id = $2`,
+      [nextStatus, Number(vehicleId)]
+    );
+  }
+};
+
 // List lessons (role-scoped with optional filters)
 export const listLessons = async (req, res, next) => {
   try {
@@ -67,7 +134,8 @@ export const listLessons = async (req, res, next) => {
               ls.vehicle_id,
               v.registration_no AS vehicle_registration_no,
               v.model AS vehicle_model,
-              ls.lesson_date,
+              v.status AS vehicle_status,
+              TO_CHAR(ls.lesson_date, 'YYYY-MM-DD') AS lesson_date,
               ls.start_time,
               ls.end_time,
               ls.status,
@@ -117,7 +185,8 @@ export const getLessonById = async (req, res, next) => {
               ls.vehicle_id,
               v.registration_no AS vehicle_registration_no,
               v.model AS vehicle_model,
-              ls.lesson_date,
+              v.status AS vehicle_status,
+              TO_CHAR(ls.lesson_date, 'YYYY-MM-DD') AS lesson_date,
               ls.start_time,
               ls.end_time,
               ls.status,
@@ -190,6 +259,11 @@ export const createLesson = async (req, res, next) => {
       return sendError(res, 400, 'Lessons can only be scheduled for Approved enrollments.');
     }
 
+    const vehCheck = await validateVehicleMatchesCourse(vehicle_id, enrollment_id);
+    if (!vehCheck.ok) {
+      return sendError(res, vehCheck.status, vehCheck.message);
+    }
+
     // Check instructor overlap on same date
     const instConflict = await query(
       `SELECT id FROM lessons
@@ -233,7 +307,7 @@ export const createLesson = async (req, res, next) => {
          enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes
        )
        VALUES ($1, $2, $3, $4, $5, $6, 'Scheduled', $7)
-       RETURNING id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes, created_at`,
+       RETURNING id, enrollment_id, instructor_id, vehicle_id, TO_CHAR(lesson_date, 'YYYY-MM-DD') AS lesson_date, start_time, end_time, status, instructor_notes, created_at`,
       [
         Number(enrollment_id),
         Number(instructor_id),
@@ -244,6 +318,10 @@ export const createLesson = async (req, res, next) => {
         instructor_notes?.trim() || null,
       ]
     );
+
+    if (vehicle_id) {
+      await syncVehicleStatus(vehicle_id);
+    }
 
     return sendSuccess(res, 201, 'Lesson scheduled successfully.', {
       lesson: result.rows[0],
@@ -296,7 +374,7 @@ export const updateLessonStatus = async (req, res, next) => {
              ELSE instructor_notes
            END
        WHERE id = $4
-       RETURNING id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes, created_at`,
+       RETURNING id, enrollment_id, instructor_id, vehicle_id, TO_CHAR(lesson_date, 'YYYY-MM-DD') AS lesson_date, start_time, end_time, status, instructor_notes, created_at`,
       [
         status || null,
         instructor_notes !== undefined,
@@ -309,6 +387,8 @@ export const updateLessonStatus = async (req, res, next) => {
       return sendError(res, 404, 'Lesson not found.');
     }
 
+    await syncVehicleStatus(result.rows[0].vehicle_id);
+
     return sendSuccess(res, 200, 'Lesson updated successfully.', {
       lesson: result.rows[0],
     });
@@ -320,9 +400,6 @@ export const updateLessonStatus = async (req, res, next) => {
   }
 };
 
-
-
-
 // Admin / Staff: Reschedule a lesson (date, time, instructor, vehicle, status, notes)
 export const rescheduleLesson = async (req, res, next) => {
   try {
@@ -332,7 +409,7 @@ export const rescheduleLesson = async (req, res, next) => {
     }
 
     const existingRes = await query(
-      `SELECT id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes
+      `SELECT id, enrollment_id, instructor_id, vehicle_id, TO_CHAR(lesson_date, 'YYYY-MM-DD') AS lesson_date, start_time, end_time, status, instructor_notes
        FROM lessons
        WHERE id = $1`,
       [lessonId]
@@ -372,6 +449,11 @@ export const rescheduleLesson = async (req, res, next) => {
 
     if (newStartTime >= newEndTime) {
       return sendError(res, 400, 'end_time must be after start_time.');
+    }
+
+    const vehCheck = await validateVehicleMatchesCourse(newVehicleId, current.enrollment_id);
+    if (!vehCheck.ok) {
+      return sendError(res, vehCheck.status, vehCheck.message);
     }
 
     // Only check slot overlaps if the lesson is Scheduled
@@ -425,7 +507,7 @@ export const rescheduleLesson = async (req, res, next) => {
            status = $6,
            instructor_notes = $7
        WHERE id = $8
-       RETURNING id, enrollment_id, instructor_id, vehicle_id, lesson_date, start_time, end_time, status, instructor_notes, created_at`,
+       RETURNING id, enrollment_id, instructor_id, vehicle_id, TO_CHAR(lesson_date, 'YYYY-MM-DD') AS lesson_date, start_time, end_time, status, instructor_notes, created_at`,
       [
         newInstructorId,
         newVehicleId,
@@ -437,6 +519,12 @@ export const rescheduleLesson = async (req, res, next) => {
         lessonId,
       ]
     );
+
+    // Sync both old and new vehicle in case the vehicle was swapped or status changed
+    await syncVehicleStatus(current.vehicle_id);
+    if (newVehicleId && newVehicleId !== current.vehicle_id) {
+      await syncVehicleStatus(newVehicleId);
+    }
 
     return sendSuccess(res, 200, 'Lesson rescheduled successfully.', {
       lesson: result.rows[0],
@@ -464,7 +552,10 @@ export const getInstructorLearners = async (req, res, next) => {
               c.total_sessions,
               COUNT(ls.id)::int AS scheduled_sessions,
               COUNT(ls.id) FILTER (WHERE ls.status::text = 'Completed')::int AS completed_sessions,
-              MIN(ls.lesson_date) FILTER (WHERE ls.status::text = 'Scheduled' AND ls.lesson_date >= CURRENT_DATE) AS next_lesson_date
+              TO_CHAR(
+                MIN(ls.lesson_date) FILTER (WHERE ls.status::text = 'Scheduled' AND ls.lesson_date >= CURRENT_DATE),
+                'YYYY-MM-DD'
+              ) AS next_lesson_date
        FROM lessons ls
        JOIN enrollments e ON e.id = ls.enrollment_id
        JOIN users learner ON learner.id = e.learner_id

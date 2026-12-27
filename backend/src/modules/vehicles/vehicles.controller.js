@@ -4,9 +4,31 @@ import { sendSuccess, sendError } from '../../utils/response.js';
 const VALID_VEHICLE_TYPES = ['LMV_Manual', 'LMV_Automatic', 'Two_Wheeler', 'Heavy'];
 const VALID_STATUSES = ['Available', 'In_Use', 'Maintenance', 'Retired'];
 
+// Auto-sync all non-Maintenance/non-Retired vehicles based on current IST time
+export const syncAllVehicleStatuses = async () => {
+  await query(`
+    UPDATE vehicles v
+    SET status = CASE
+      WHEN EXISTS (
+        SELECT 1
+        FROM lessons ls
+        WHERE ls.vehicle_id = v.id
+          AND ls.status::text = 'Scheduled'
+          AND (ls.lesson_date + ls.start_time) <= (NOW() AT TIME ZONE 'Asia/Kolkata')
+          AND (ls.lesson_date + ls.end_time) > (NOW() AT TIME ZONE 'Asia/Kolkata')
+      ) THEN 'In_Use'::vehicle_status
+      ELSE 'Available'::vehicle_status
+    END
+    WHERE v.status::text NOT IN ('Maintenance', 'Retired')
+  `);
+};
+
 // List vehicles (with optional type, status, and search filters)
 export const listVehicles = async (req, res, next) => {
   try {
+    // Automatically free up vehicles whose scheduled slot has ended
+    await syncAllVehicleStatuses();
+
     const { type, status, search } = req.query;
     const conditions = [];
     const values = [];
@@ -70,6 +92,8 @@ export const listVehicles = async (req, res, next) => {
 // Get single vehicle by ID
 export const getVehicleById = async (req, res, next) => {
   try {
+    await syncAllVehicleStatuses();
+
     const vehicleId = Number(req.params.id);
     if (!Number.isInteger(vehicleId) || vehicleId <= 0) {
       return sendError(res, 400, 'Invalid vehicle ID.');
@@ -111,6 +135,7 @@ export const getVehicleById = async (req, res, next) => {
     next(err);
   }
 };
+
 // Admin only: Add a new vehicle
 export const createVehicle = async (req, res, next) => {
   try {
@@ -243,7 +268,7 @@ export const updateVehicle = async (req, res, next) => {
   }
 };
 
-// Admin / Staff: Update operational status (Available / In_Use / Maintenance)
+// Admin / Staff: Update operational status (Available / In_Use / Maintenance / Retired)
 export const updateVehicleStatus = async (req, res, next) => {
   try {
     const vehicleId = Number(req.params.id);
